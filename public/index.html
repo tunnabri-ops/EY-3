@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EY-3 — web reader studio</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #2563eb; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 960px; padding: 24px 16px 64px; line-height: 1.55; }
+  h1 { margin-bottom: 4px; } .sub { opacity: .75; margin-top: 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+  input[type=url], input[type=search] { flex: 1 1 320px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; }
+  button { padding: 10px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
+  button.ghost { background: transparent; color: inherit; border: 1px solid var(--line); }
+  textarea { width: 100%; min-height: 120px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; padding: 10px; box-sizing: border-box; }
+  pre { white-space: pre-wrap; word-break: break-word; border: 1px solid var(--line); border-radius: 8px; padding: 16px; overflow: auto; }
+  .meta { opacity: .8; font-size: .92em; } .err { color: #dc2626; }
+  details { margin: 12px 0; } li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<h1>EY-3</h1>
+<p class="sub">Give your agent eyes on the public web: read a page or feed, get clean Markdown with sources. robots.txt is respected; private addresses are refused.</p>
+
+<div class="row">
+  <input id="url" type="url" placeholder="https://example.com/article">
+  <button id="readUrl">Read page</button>
+</div>
+<details>
+  <summary>…or paste HTML</summary>
+  <textarea id="html" placeholder="&lt;html&gt;…&lt;/html&gt;"></textarea>
+  <div class="row"><button id="readHtml" class="ghost">Read pasted HTML</button></div>
+</details>
+
+<div class="row">
+  <input id="q" type="search" placeholder="Search your cached pages…">
+  <button id="search" class="ghost">Search cache</button>
+  <button id="pack" class="ghost">Pack context</button>
+</div>
+
+<p id="status" class="meta"></p>
+<div id="out"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function post(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data;
+}
+
+function showPage(p) {
+  if (p.kind === 'feed') {
+    $('out').innerHTML = '<h2>' + esc(p.feed.title || 'Feed') + '</h2><ul>' +
+      p.feed.items.map((i) => '<li><a href="' + esc(i.link) + '">' + esc(i.title) + '</a> <span class="meta">' + esc(i.published) + '</span></li>').join('') + '</ul>';
+    return;
+  }
+  if (p.kind === 'sitemap') {
+    $('out').innerHTML = '<h2>Sitemap</h2><ul>' + p.urls.map((u) => '<li>' + esc(u.loc) + '</li>').join('') + '</ul>';
+    return;
+  }
+  $('out').innerHTML =
+    '<h2>' + esc(p.title || '(untitled)') + '</h2>' +
+    '<p class="meta">' + esc(p.url) + ' · ' + p.words + ' words · ' + p.readingMinutes + ' min · ~' + p.tokens + ' tokens · ' + p.links.length + ' links</p>' +
+    (p.summary ? '<p><strong>Summary:</strong> ' + esc(p.summary) + '</p>' : '') +
+    '<pre>' + esc(p.markdown) + '</pre>';
+}
+
+async function run(fn) {
+  $('status').textContent = 'Reading…';
+  $('status').className = 'meta';
+  try { await fn(); $('status').textContent = ''; }
+  catch (err) { $('status').textContent = err.message; $('status').className = 'err'; }
+}
+
+$('readUrl').onclick = () => run(async () => showPage(await post('/api/read', { url: $('url').value.trim() })));
+$('readHtml').onclick = () => run(async () => showPage(await post('/api/read', { html: $('html').value, save: false })));
+$('search').onclick = () => run(async () => {
+  const data = await (await fetch('/api/search?q=' + encodeURIComponent($('q').value))).json();
+  $('out').innerHTML = data.results.length
+    ? '<ul>' + data.results.map((r) => '<li><a href="' + esc(r.url) + '">' + esc(r.title || r.url) + '</a> <span class="meta">[' + r.score + ']</span><br>' + esc(r.snippet) + '</li>').join('') + '</ul>'
+    : '<p>No cached page matches yet. Read a page first.</p>';
+});
+$('pack').onclick = () => run(async () => {
+  const data = await post('/api/pack', { query: $('q').value, budget: 4000 });
+  $('out').innerHTML = '<p class="meta">' + data.tokens + ' tokens from ' + data.sources.length + ' sources</p><pre>' + esc(data.context || 'Nothing relevant in the cache yet.') + '</pre>';
+});
+</script>
+</body>
+</html>
