@@ -1,0 +1,4 @@
+node_modules/
+.ey-3/
+*.log
+.DS_Store
